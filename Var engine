@@ -1,0 +1,121 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+
+import pandas as pd
+import numpy as np
+from scipy.stats import norm
+import yfinance as yf
+
+# -----------------------------
+# Assets & Holdings
+# -----------------------------
+assets = [
+    'AAPL',
+    'KO',  
+    'DIS',
+    'XOM',
+    'JPM',
+    'MCD',
+    'WMT'
+]
+
+holdings = [100, 200, 300, 400, 500, 600, 700]
+
+# -----------------------------
+# Download price data
+# -----------------------------
+data = yf.download(
+    assets,
+    start="2023-01-01",
+    end="2026-01-01",
+    group_by="ticker",
+    auto_adjust=True,
+    progress=True
+)
+
+# Extract closing prices safely
+hist_data = pd.concat(
+    [data[ticker]["Close"] for ticker in assets],
+    axis=1
+)
+
+hist_data.columns = assets
+hist_data = hist_data.dropna()
+
+# -----------------------------
+# Compute log returns
+# -----------------------------
+hist_return = np.log(hist_data / hist_data.shift(1))
+hist_return = hist_return.dropna()
+
+# -----------------------------
+# Covariance & correlation
+# -----------------------------
+port_cov = hist_return.cov()
+port_corr = hist_return.corr()
+
+# -----------------------------
+# Portfolio value
+# -----------------------------
+V_i = hist_data.iloc[-1] * holdings
+V_i = V_i.values
+
+V_p = V_i.sum()
+
+# -----------------------------
+# Portfolio VaR
+# -----------------------------
+z = norm.ppf(0.95)
+
+sigma_p = np.sqrt(
+    np.dot(V_i.T, np.dot(port_cov.values, V_i))
+)
+
+VaR_p = z * sigma_p
+
+# -----------------------------
+# Individual asset VaR
+# -----------------------------
+sigma_i = np.sqrt(np.diag(port_cov.values))
+VaR_i = z * sigma_i * V_i
+
+# -----------------------------
+# Beta & marginal VaR
+# -----------------------------
+cov_ip = np.dot(port_cov.values, V_i) / V_p
+
+beta_i = cov_ip / (sigma_p * sigma_p / (V_p * V_p))
+
+MVar_i = VaR_p / V_p * beta_i
+
+# -----------------------------
+# Component VaR
+# -----------------------------
+CVaR_i = MVar_i * V_i
+
+CVaR_i_df = pd.DataFrame(
+    data=np.column_stack((
+        V_i,
+        V_i / V_p,
+        CVaR_i,
+        CVaR_i / VaR_p,
+        beta_i
+    )),
+    index=assets,
+    columns=[
+        'Position ($)',
+        'Position (%)',
+        'CVaR ($)',
+        'CVaR (%)',
+        'Beta'
+    ]
+)
+
+# -----------------------------
+# Output
+# -----------------------------
+print("\nPortfolio Value ($):", round(V_p, 2))
+print("Portfolio VaR 95% ($):", round(VaR_p, 2))
+
+print("\nComponent VaR Breakdown:")
+print(CVaR_i_df)
